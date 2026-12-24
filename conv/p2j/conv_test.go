@@ -24,6 +24,7 @@ import (
 	"github.com/cloudwego/dynamicgo/testdata/kitex_gen/pb/example2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/encoding/protowire"
 	goproto "google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/runtime/protoimpl"
 )
@@ -600,6 +601,60 @@ func TestUnknowFields(t *testing.T) {
 		_, err := cv.Do(context.Background(), partialReqDesc, in)
 		require.NoError(t, err)
 	})
+}
+
+// The items of an unpacked list only have a length if they are strings, bytes or messages.
+func TestUnpackedFixedWidthList(t *testing.T) {
+	protoContent := `
+	syntax = "proto2";
+	message ExampleReq {
+		repeated sfixed32 sfixed32 = 1;
+		repeated float float = 2;
+		repeated sfixed64 sfixed64 = 3;
+		repeated double double = 4;
+	}
+
+	message ExampleResp {}
+
+	service Service {
+		rpc Example(ExampleReq) returns (ExampleResp);
+	}
+	`
+	ctx := context.Background()
+	serviceDesc, err := proto.NewDescritorFromContent(ctx, "example.proto", protoContent, map[string]string{})
+	require.NoError(t, err)
+	reqDesc := serviceDesc.LookupMethodByName("Example").Input()
+
+	fixed32 := func(num protowire.Number, items ...uint32) (b []byte) {
+		for _, v := range items {
+			b = protowire.AppendFixed32(protowire.AppendTag(b, num, protowire.Fixed32Type), v)
+		}
+		return b
+	}
+	fixed64 := func(num protowire.Number, items ...uint64) (b []byte) {
+		for _, v := range items {
+			b = protowire.AppendFixed64(protowire.AppendTag(b, num, protowire.Fixed64Type), v)
+		}
+		return b
+	}
+	minusOne := -1
+	// the highest bit is set in every byte of the last items, so they can't be parsed as a length
+	for _, c := range []struct {
+		reqProto []byte
+		expected string
+	}{
+		{fixed32(1, 1, uint32(minusOne)), `{"sfixed32":[1,-1]}`},
+		{fixed32(2, math.Float32bits(1.5), math.Float32bits(-65793)), `{"float":[1.5,-65793]}`},
+		{fixed64(3, 1, uint64(minusOne)), `{"sfixed64":[1,-1]}`},
+		{fixed64(4, math.Float64bits(1.5), math.Float64bits(-1.1)), `{"double":[1.5,-1.1]}`},
+	} {
+		t.Run(c.expected, func(t *testing.T) {
+			p2jConv := NewBinaryConv(conv.Options{})
+			reqJson, err := p2jConv.Do(ctx, reqDesc, c.reqProto)
+			require.NoError(t, err)
+			require.Equal(t, c.expected, string(reqJson))
+		})
+	}
 }
 
 func TestNestedField(t *testing.T) {
