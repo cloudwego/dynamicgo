@@ -220,9 +220,8 @@ func (self *BinaryConv) unmarshalSingular(ctx context.Context, resp http.Respons
 		start := p.Read
 
 		*out = json.EncodeObjectBegin(*out)
-		subLen := l
 		for p.Read < start+l {
-			fieldId, typeId, tagLen, e := p.ConsumeTag()
+			fieldId, typeId, _, e := p.ConsumeTag()
 			if e != nil {
 				return wrapError(meta.ErrRead, "", e)
 			}
@@ -246,15 +245,11 @@ func (self *BinaryConv) unmarshalSingular(ctx context.Context, resp http.Respons
 
 			*out = json.EncodeString(*out, fd.JSONName())
 			*out = json.EncodeObjectColon(*out)
-			subLen = subLen - tagLen
-			// parse MessageFieldValue recursive
-			fieldStart := p.Read
-			err := self.doRecurse(ctx, fd.Type(), out, resp, p, typeId, subLen)
+			// parse MessageFieldValue recursive, it must not read beyond the end of this message
+			err := self.doRecurse(ctx, fd.Type(), out, resp, p, typeId, start+l-p.Read)
 			if err != nil {
 				return unwrapError(fmt.Sprintf("converting field %s of MESSAGE %s failed", fd.Name(), fd.Kind()), err)
 			}
-			fieldEnd := p.Read
-			subLen = subLen - (fieldEnd - fieldStart)
 		}
 		*out = json.EncodeObjectEnd(*out)
 	default:
