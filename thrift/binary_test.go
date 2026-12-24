@@ -95,6 +95,28 @@ func TestBinaryProtocol_ReadAnyWithDesc(t *testing.T) {
 	fmt.Printf("%#v", v)
 }
 
+func TestBinaryProtocol_ReadBinary(t *testing.T) {
+	exp := []byte("hello world")
+	for _, copyBytes := range []bool{true, false} {
+		t.Run(fmt.Sprintf("copy=%v", copyBytes), func(t *testing.T) {
+			p := NewBinaryProtocolBuffer()
+			require.NoError(t, p.WriteBinary(exp))
+			require.NoError(t, p.WriteString("next"))
+			act, err := p.ReadBinary(copyBytes)
+			require.NoError(t, err)
+			require.Equal(t, exp, act)
+			// a capacity below the length makes act[6:] start at the first byte again
+			require.Equal(t, "world", string(act[6:]))
+
+			// the result must not share its capacity with the data that follows
+			_ = append(act, "overwritten"...)
+			next, err := p.ReadString(false)
+			require.NoError(t, err)
+			require.Equal(t, "next", next)
+		})
+	}
+}
+
 func TestBinaryProtocol_WriteAny_ReadAny(t *testing.T) {
 	type args struct {
 		val         interface{}

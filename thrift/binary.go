@@ -808,9 +808,8 @@ func (p *BinaryProtocol) ReadBinary(copyBytes bool) (value []byte, err error) {
 			Cap: int(size),
 		})))
 	} else {
-		v := (*rt.GoString)(unsafe.Pointer(&value))
-		v.Ptr = rt.IndexPtr(*(*unsafe.Pointer)(unsafe.Pointer(&p.Buf)), byteTypeSize, p.Read)
-		v.Len = int(size)
+		end := p.Read + int(size)
+		value = p.Buf[p.Read:end:end]
 	}
 
 	p.Read += int(size)
