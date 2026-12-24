@@ -172,11 +172,11 @@ func (self *visitorUserNode) OnNull() error {
 		self.inskip = false
 		return nil
 	}
-	// self.stk[self.sp].val = &visitorUserNull{}
-	if err := self.incrSP(); err != nil {
-		return err
+	// null as the value of a message field means that the field is not set
+	if self.globalFieldDesc != nil && self.stk[self.sp].typ == objStkType {
+		return self.onValueEnd()
 	}
-	return self.onValueEnd()
+	return newError(meta.ErrDismatchType, "null is only allowed as the value of a message field", nil)
 }
 
 func (self *visitorUserNode) OnBool(v bool) error {
@@ -422,6 +422,9 @@ func (self *visitorUserNode) OnObjectBegin(capacity int) error {
 				return err
 			}
 		} else {
+			if fieldDesc.Message() == nil {
+				return newError(meta.ErrDismatchType, "param isn't messageType", nil)
+			}
 			// case Message, encode Tag、PrefixLen, push MessageDesc、PrefixLen
 			if err = self.p.AppendTag(fieldDesc.Number(), proto.BytesType); err != nil {
 				return meta.NewError(meta.ErrWrite, "append prefix tag failed", nil)
@@ -431,6 +434,9 @@ func (self *visitorUserNode) OnObjectBegin(capacity int) error {
 				return err
 			}
 		}
+		// fieldDesc is in the stack now. An empty object must not leave globalFieldDesc set,
+		// otherwise onValueEnd takes it for a basicType and does not pop the stack.
+		self.globalFieldDesc = nil
 	}
 	return err
 }

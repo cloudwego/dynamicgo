@@ -683,6 +683,63 @@ func TestEmptyList(t *testing.T) {
 	})
 }
 
+func TestEmptyObjectAndNull(t *testing.T) {
+	ctx := context.Background()
+	serviceDesc, err := proto.NewDescritorFromContent(ctx, "example.proto", `
+	syntax = "proto3";
+	message Item { string name = 1; Item child = 2; }
+	message ExampleReq {
+		Item item = 1;
+		repeated Item items = 2;
+		map<string, Item> children = 3;
+		map<string, string> labels = 4;
+		string name = 5;
+		repeated int32 ids = 6;
+	}
+	message ExampleResp {}
+
+	service Service {
+		rpc Example(ExampleReq) returns (ExampleResp);
+	}
+	`, map[string]string{})
+	require.NoError(t, err)
+	desc := serviceDesc.LookupMethodByName("Example").Input()
+
+	for _, c := range []struct {
+		name     string
+		data     string
+		expected string
+	}{
+		{"empty message", `{"item":{},"name":"a"}`, `{"item":{},"name":"a"}`},
+		{"empty message in message", `{"item":{"child":{},"name":"a"},"name":"b"}`, `{"item":{"child":{},"name":"a"},"name":"b"}`},
+		{"empty message in list", `{"items":[{},{"name":"a"},{}],"name":"b"}`, `{"items":[{},{"name":"a"},{}],"name":"b"}`},
+		{"empty message in map", `{"children":{"x":{},"y":{"name":"a"}},"name":"b"}`, `{"children":{"x":{},"y":{"name":"a"}},"name":"b"}`},
+		{"empty map", `{"labels":{},"name":"a"}`, `{"name":"a"}`},
+		{"only unknown fields", `{"item":{"unknown":1},"name":"a"}`, `{"item":{},"name":"a"}`},
+		{"null", `{"item":null,"items":null,"labels":null,"name":"a"}`, `{"name":"a"}`},
+		{"null in message", `{"item":{"child":null,"name":null},"name":"a"}`, `{"item":{},"name":"a"}`},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			j2pConv := NewBinaryConv(conv.Options{})
+			reqProto, err := j2pConv.Do(ctx, desc, []byte(c.data))
+			require.NoError(t, err)
+
+			p2jConv := p2j.NewBinaryConv(conv.Options{})
+			reqJson, err := p2jConv.Do(ctx, desc, reqProto)
+			require.NoError(t, err)
+			require.Equal(t, c.expected, string(reqJson))
+		})
+	}
+
+	for _, data := range []string{`{"items":[null]}`, `{"labels":{"a":null}}`, `{"name":{}}`, `{"ids":[{}]}`} {
+		t.Run(data, func(t *testing.T) {
+			cv := NewBinaryConv(conv.Options{})
+			_, err := cv.Do(ctx, desc, []byte(data))
+			require.Error(t, err)
+		})
+	}
+}
+
 func TestEnum(t *testing.T) {
 	desc := getEnumExampleDesc()
 	content := `{"event":0,"eventList":[1,2],"eventMap":{"EVENT_NONE":0,"EVENT_ONE":1,"EVENT_TWO":2},"nestedEnum":0,"nestedEnumList":[1,2],"nestedEnumMap":{"NESTED_ZERO":0,"NESTED_ONE":1,"NESTED_TWO":2}}`
