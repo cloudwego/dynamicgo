@@ -926,3 +926,82 @@ func TestNestedField(t *testing.T) {
 	})
 
 }
+
+// Skipping an unknown field must not move the end of the message that contains it,
+// otherwise a list or map after it takes items from the parent message.
+func TestNestedListAfterUnknownField(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		writer   string // the messages of the sender, which has a newer IDL
+		reader   string
+		data     string
+		expected string
+	}{
+		{
+			name: "list",
+			writer: `
+	message Item { string unknown = 1; repeated string ids = 2; }
+	message ExampleReq { repeated Item items = 2; }
+	`,
+			reader: `
+	message Item { repeated string ids = 2; }
+	message ExampleReq { repeated Item items = 2; }
+	`,
+			data:     `{"items":[{"unknown":"x","ids":["123"]},{"ids":["456"]}]}`,
+			expected: `{"items":[{"ids":["123"]},{"ids":["456"]}]}`,
+		},
+		{
+			name: "list at the end",
+			writer: `
+	message Item { string unknown = 1; repeated string ids = 2; }
+	message ExampleReq { repeated Item items = 2; }
+	`,
+			reader: `
+	message Item { repeated string ids = 2; }
+	message ExampleReq { repeated Item items = 2; }
+	`,
+			data:     `{"items":[{"unknown":"x","ids":["123"]}]}`,
+			expected: `{"items":[{"ids":["123"]}]}`,
+		},
+		{
+			name: "map",
+			writer: `
+	message Item { string unknown = 1; map<string, string> labels = 2; }
+	message ExampleReq { Item item = 1; map<string, string> labels = 2; }
+	`,
+			reader: `
+	message Item { map<string, string> labels = 2; }
+	message ExampleReq { Item item = 1; map<string, string> labels = 2; }
+	`,
+			data:     `{"item":{"unknown":"x","labels":{"a":"1"}},"labels":{"b":"2"}}`,
+			expected: `{"item":{"labels":{"a":"1"}},"labels":{"b":"2"}}`,
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ctx := context.Background()
+			getReqDesc := func(messages string) *proto.TypeDescriptor {
+				protoContent := `
+	syntax = "proto3";
+	` + messages + `
+	message ExampleResp {}
+
+	service Service {
+		rpc Example(ExampleReq) returns (ExampleResp);
+	}
+	`
+				serviceDesc, err := proto.NewDescritorFromContent(ctx, "example.proto", protoContent, map[string]string{})
+				require.NoError(t, err)
+				return serviceDesc.LookupMethodByName("Example").Input()
+			}
+
+			j2pConv := j2p.NewBinaryConv(conv.Options{})
+			reqProto, err := j2pConv.Do(ctx, getReqDesc(c.writer), []byte(c.data))
+			require.NoError(t, err)
+
+			p2jConv := NewBinaryConv(conv.Options{})
+			reqJson, err := p2jConv.Do(ctx, getReqDesc(c.reader), reqProto)
+			require.NoError(t, err)
+			require.Equal(t, c.expected, string(reqJson))
+		})
+	}
+}
