@@ -265,7 +265,7 @@ func (self *BinaryConv) unmarshalSingular(ctx context.Context, resp http.Respons
 
 // parse ListType
 // Packed List format: [Tag][Length][Value Value Value Value Value]....
-// Unpacked List format: [Tag][Length][Value] [Tag][Length][Value]....
+// Unpacked List format: [Tag][(Length)][Value] [Tag][(Length)][Value]....
 func (self *BinaryConv) unmarshalList(ctx context.Context, resp http.ResponseSetter, p *binary.BinaryProtocol, typeId proto.WireType, out *[]byte, fd *proto.TypeDescriptor, protoLen int) (err error) {
 	*out = json.EncodeArrayBegin(*out)
 
@@ -285,19 +285,21 @@ func (self *BinaryConv) unmarshalList(ctx context.Context, resp http.ResponseSet
 			}
 		}
 	} else {
-		// unpackedList(format)：[Tag][Length][Value] [Tag][Length][Value]....
+		// unpackedList(format)：[Tag][(Length)][Value] [Tag][(Length)][Value]....
 		start := p.Read
 		itemDesc := fd.Elem()
 		for p.Read < start+protoLen {
-			itemStartPos := p.Read
-			// read Len but do not move the read pointer
-			// itemLength is the length of the item value, offset is the byte length of storage length
-			itemLength, offset, err := p.ReadLengthWithoutMove()
-			if err != nil {
-				return wrapError(meta.ErrRead, "unmarshal List item Length error", err)
+			itemLen := 0
+			// only strings, bytes and messages have a Length, numbers start with their Value
+			if typeId == proto.BytesType {
+				// read Len but do not move the read pointer
+				// itemLength is the length of the item value, offset is the byte length of storage length
+				itemLength, offset, err := p.ReadLengthWithoutMove()
+				if err != nil {
+					return wrapError(meta.ErrRead, "unmarshal List item Length error", err)
+				}
+				itemLen = offset + itemLength
 			}
-			itemEndPos := p.Read + offset + itemLength
-			itemLen := itemEndPos - itemStartPos
 			// unmarshal the nested object inner item
 			self.doRecurse(ctx, itemDesc, out, resp, p, typeId, itemLen)
 			// check read pointer after unmarshal
